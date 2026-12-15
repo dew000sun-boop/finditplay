@@ -1,0 +1,117 @@
+name: FIND IT Android preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-preview.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency: findit-android-054
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the reviewed source and compile an offline APK
+        run: |
+          set -euo pipefail
+          archive=FIND-IT-Android-0.5.4-Project.zip
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/$archive" -o project.zip
+          echo '1fb251cf5a42728773bd4d8ae4feff9ee8463521ca6f6895462b99fd5815a3b6  project.zip' | sha256sum -c -
+          unzip -q project.zip -d android
+          cd android
+          echo 'a362cd7698713e1ab60a777d2b7eb980466ea94b8eeebad79ea79b250865c174  app/src/main/assets/index.html' | sha256sum -c -
+          bash build-preview.sh
+      - name: Publish test APK and checksum once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view android-v0.5.4 >/dev/null 2>&1; then
+            echo 'Preserving existing test signature and release.'
+          else
+            gh release create android-v0.5.4 android/build/*.apk android/build/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title 'FIND IT Puzzle · Android 0.5.4' --notes '안드로이드 테스트용 APK입니다. 웹과 앱의 진행 기록은 별도로 저장됩니다. 실제 결제와 광고 SDK는 없습니다. 테스트 앱을 삭제하면 앱 기록도 지워집니다.'
+          fi
+  android-test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the downloadable package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release download android-v0.5.4 -p '*.apk' -p SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose *.apk
+          unzip -p *.apk assets/index.html | sha256sum | grep '^a362cd7698713e1ab60a777d2b7eb980466ea94b8eeebad79ea79b250865c174'
+      - name: Install and play in Android 15 emulator
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          img='system-images;android-35;google_apis;x86_64'
+          sdkmanager 'emulator' "$img" </dev/null > sdk.log || { tail -c 800 sdk.log; exit 1; }
+          echo no | avdmanager create avd -n Puzzle -k "$img" --device pixel_6
+          run=()
+          if [[ ! -w /dev/kvm && -e /dev/kvm && $(stat -c %G /dev/kvm) == kvm ]]; then
+            run=(sudo -u "$USER" -g kvm env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME")
+          fi
+          "${run[@]}" "$ANDROID_HOME/emulator/emulator" -avd Puzzle -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
+          pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          for i in {1..125}; do
+            kill -0 "$pid" || { tail -40 emulator.log; exit 1; }
+            if adb devices | grep -q 'emulator-.*device' && [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            sleep 3
+          done
+          adb shell getprop ro.build.version.release
+          adb shell input keyevent 82
+          adb install *.apk
+          app=com.finditplay.puzzle.preview
+          adb shell am start -W -n "$app/.PuzzleActivity"
+          python3 - <<'PY'
+          from subprocess import check_output as cmd
+          import re, time, xml.etree.ElementTree as ET
+          def adb(*args):return cmd(['adb','shell',*args],timeout=30).decode().strip()
+          def wait_label(pattern):
+              for i in range(10):
+                  time.sleep(2)
+                  try:
+                      adb('uiautomator','dump','/sdcard/game.xml')
+                      root=ET.fromstring(adb('cat','/sdcard/game.xml'))
+                  except Exception:continue
+                  labels=[]
+                  for node in root.iter('node'):
+                      label=(node.get('text','')+' '+node.get('content-desc','')).strip()
+                      if label:labels.append(label[:80])
+                      if re.search(pattern,label,re.I):
+                          print('Found',label,flush=True)
+                          return [int(v) for v in re.findall(r'\d+',node.get('bounds'))]
+              print(locals().get('labels',[]))
+              raise RuntimeError(pattern)
+          def tap(bounds):
+              x,y,w,h=bounds
+              adb('input','tap',str((x+w)//2),str((y+h)//2))
+          level=wait_label(r'LEVEL\s*1\b')
+          wait_label(r'Hint')
+          tap(level)
+          wait_label('Hard')
+          adb('input','keyevent','4')
+          wait_label(r'LEVEL\s*1\b')
+          tap(wait_label('Shop'))
+          wait_label('Daily')
+          adb('input','keyevent','4')
+          wait_label(r'LEVEL\s*1\b')
+          print('PASS: game startup, difficulty, Android Back, gems and shop')
+          PY
+      - name: Diagnostics if needed
+        if: failure()
+        run: |
+          tail -15 emulator.log || true
+          adb logcat -d -s AndroidRuntime:E chromium:E | tail -35 || true
