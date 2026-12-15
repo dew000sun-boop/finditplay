@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>FIND IT · 이어하기</title>
+<style>
+*{box-sizing:border-box}body{background:#1c1c1c;color:#faf9f1;margin:0;font:18px/1.55 system-ui,sans-serif;word-break:keep-all;text-align:center}
+header{padding:12px 0;color:#fff;background:#459547;font-size:22px;font-weight:900}b{color:#ffd34f}
+main{max-width:440px;margin:10vh auto 0;padding:0 20px}p{white-space:pre-line}
+button,a{font:inherit;display:block;width:100%;padding:14px;border:0;border-radius:14px;margin:12px 0;font-weight:bold;cursor:pointer}
+button{background:#ffd34f;color:#292929}a{color:#faf9f1}button[hidden]{display:none}
+</style>
+<header><b>FIND IT</b> · PUZZLE</header>
+<main><p id="info" role="status">기록을 확인하고 있어요…</p>
+<button id="copy" hidden></button><a href="https://finditplay.com/" id="go">게임 열기</a></main>
+<script>
+// Both sites serve this page. Only the game save is copied, on the same browser.
+// A fresh key lives in this tab. URL fragments never go to either web server.
+const home='https://finditplay.com/', old='https://dew000sun-boop.github.io/find-it-puzzle-time/'
+const path='resume.html', saveKey='find-it.puzzle-time.v1', ticket=saveKey+'.transfer'
+const info=document.querySelector('#info'),copy=document.querySelector('#copy'),go=document.querySelector('#go')
+const en=!navigator.language.toLowerCase().startsWith('ko'),msg=(ko,eng)=>en?eng:ko
+document.documentElement.lang=en?'en':'ko'
+go.textContent=msg('게임 열기','Open game')
+const pack=u=>btoa(Array.from(u,x=>String.fromCharCode(x)).join('')).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
+const unpack=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),x=>x.charCodeAt(0))
+const aes=async(k,usage)=>crypto.subtle.importKey('raw',unpack(k),'AES-GCM',false,[usage])
+const say=s=>{info.textContent=s;copy.hidden=true}
+function failed(){
+ say(msg('기록을 옮기지 못했어요. 기존 게임에서 계속할 수 있어요.','Could not copy your save. You can continue at the original site.'))
+ go.href=old
+}
+function parse(s){
+ const v=JSON.parse(s)
+ if(!v||!Number.isInteger(v.level)||v.level<1||v.level>1000||!Number.isSafeInteger(v.wallet?.gems)||v.wallet.gems<0||
+ !Array.isArray(v.wallet.log)||!Array.isArray(v.done)||!Number.isSafeInteger(v.rev)||v.rev<0||!v.runs)throw Error()
+ return v
+}
+function describe(v){
+ return msg('완성 '+v.done.length+'개 · 보석 '+v.wallet.gems+'개',v.done.length+' solved · '+v.wallet.gems+' gems')
+}
+async function run(){
+ if(self!==top||!crypto.subtle)throw Error()
+ const here=location.origin+location.pathname,frag=location.hash.slice(1)
+ history.replaceState(null,'',location.pathname)
+ if(here===old+path){
+  if(!/^send=[A-Za-z0-9_-]{43}$/.test(frag))throw Error()
+  const key=await aes(frag.slice(5),'encrypt'),iv=crypto.getRandomValues(new Uint8Array(12))
+  const raw=localStorage.getItem(saveKey)||''
+  if(raw.length>300000)throw Error()
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(raw))
+  location.replace(home+path+'#save='+pack(iv)+'.'+pack(new Uint8Array(data)))
+  return
+ }
+ if(here!==home+path)throw Error()
+ if(!frag){
+  const secret=pack(crypto.getRandomValues(new Uint8Array(32)))
+  sessionStorage.setItem(ticket,secret)
+  location.replace(old+path+'#send='+secret)
+  return
+ }
+ const secret=sessionStorage.getItem(ticket)
+ sessionStorage.removeItem(ticket)
+ if(!secret||!frag.startsWith('save=')||frag.length>1400000)throw Error()
+ const [iv,data]=frag.slice(5).split('.')
+ const raw=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unpack(iv)},await aes(secret,'decrypt'),unpack(data)))
+ if(!raw)return say(msg('이 브라우저에 기존 기록이 없어요. 예전에 플레이한 기기와 브라우저에서 이 링크를 열어 주세요.','No previous save here. Open this link in the browser and on the device you played on.'))
+ const v=parse(raw),current=localStorage.getItem(saveKey),stamp=v.rev+'-'+v.wallet.last
+ if(current&&(raw===current||localStorage.getItem(ticket+'.done')===stamp))return say(msg('이미 옮긴 기록이에요.','This save has already been copied.'))
+ const other=current?parse(current):null
+ info.textContent=msg('기존 기록을 가져올까요?','Copy your old game?')+'\n'+describe(v)+'\n\n'+(other?
+ msg('새 주소의 기록이 아래와 같아요.\n','Current save on this site\n')+describe(other)+'\n'+msg('가져오면 새 주소의 기록을 교체해요.','Importing will replace your current save.'):
+ msg('기존 주소에도 기록이 남아요.','Your original save will stay in place.'))
+ copy.textContent=other?msg('교체하고 이어하기','Replace and continue'):msg('가져와서 이어하기','Copy and continue')
+ copy.hidden=false
+ copy.onclick=()=>{
+  copy.disabled=true
+  try{
+   if(localStorage.getItem(saveKey)!==current)throw Error()
+   if(current)localStorage.setItem(ticket+'.backup',current)
+   v.rev=Math.max(v.rev,other?.rev||0)+1
+   localStorage.setItem(saveKey,JSON.stringify(v))
+   try{localStorage.setItem(ticket+'.done',stamp)}catch{}
+   location.replace(home)
+  }catch{failed()}
+ }
+}
+run().catch(failed)
+</script></html>
