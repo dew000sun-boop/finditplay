@@ -60,16 +60,19 @@ jobs:
           echo no | avdmanager create avd -n Puzzle -k "$img" --device pixel_6
           run=()
           if [[ ! -w /dev/kvm && -e /dev/kvm && $(stat -c %G /dev/kvm) == kvm ]]; then
-            run=(sudo -u "$USER" -g kvm env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME")
+            run=(sudo -n runuser -u "$USER" -g kvm -- env HOME="$HOME" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME")
           fi
           "${run[@]}" "$ANDROID_HOME/emulator/emulator" -avd Puzzle -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
           pid=$!
+          echo "Starting Android virtual device"
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
           for i in {1..125}; do
             kill -0 "$pid" || { tail -40 emulator.log; exit 1; }
             if adb devices | grep -q 'emulator-.*device' && [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            if (( i % 10 == 0 )); then tail -4 emulator.log; fi
             sleep 3
           done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
           adb shell getprop ro.build.version.release
           adb shell input keyevent 82
           adb install *.apk
@@ -108,10 +111,19 @@ jobs:
           wait_label('Daily')
           adb('input','keyevent','4')
           wait_label(r'LEVEL\s*1\b')
-          print('PASS: game startup, difficulty, Android Back, gems and shop')
+          print('PASS: game startup, difficulty, Android Back, gems and shop',flush=True)
+          tap(wait_label(r'LEVEL\s*1\b'))
+          tap(wait_label(r'Hard.*(Start|Begin|Play)'))
+          wait_label(r'(36|49)\s*PIECES')
+          app='com.finditplay.puzzle.preview'
+          time.sleep(2)
+          adb('am','force-stop',app)
+          adb('am','start','-W','-n',app+'/.PuzzleActivity')
+          wait_label(r'(36|49)\s*PIECES')
+          print('PASS: Hard difficulty persisted after force-stop')
           PY
       - name: Diagnostics if needed
         if: failure()
         run: |
           tail -15 emulator.log || true
-          adb logcat -d -s AndroidRuntime:E chromium:E | tail -35 || true
+          "$ANDROID_HOME/platform-tools/adb" logcat -d -s AndroidRuntime:E chromium:E | tail -35 || true
