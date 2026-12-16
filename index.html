@@ -358,11 +358,12 @@ function storeProgress(finished=false){
  if(review)return true
  try{
   if(initialError)throw Error('savedError')
-  const previous=JSON.parse(localStorage.getItem(key)||'{}')
+  const previous=JSON.parse((webStore?webStore.read():localStorage.getItem(key))||'{}')
   if((previous?.rev||0)!==revision)throw Error('stale')
   const payload={level:run.level,order:run.order||null,runs,done:[...done],ko:locale==='ko',locale,sound,music,wallet,rev:revision+1,paid:finished?null:paid}
-  localStorage.setItem(key,JSON.stringify(payload))
-  revision++
+  if(webStore)revision=webStore.write(payload)
+  else localStorage.setItem(key,JSON.stringify(payload))
+  if(!webStore)revision++
   return true
  }catch(error){
   saveProblem=error.message==='stale'?'stale':'savedError'
@@ -466,7 +467,10 @@ function show(section,param){
   body=Object.entries(dictionary).map(([code,d])=>btn('locale:'+code,'<span lang="'+code+'">'+d.name+'</span>'+(code===locale?'<b>✓</b>':''),'choice'+(code===locale?' chosen':''))).join('')
   break
  case 'settings':
-  body=['help','music','history','orders','contact','privacy','terms','version'].map(k=>btn(k,icon(k)+'<span>'+t(k)+'</span>'+(k==='music'?'<b class="switch '+(music?'active':'')+'">'+t(music?'on':'off')+'</b>':'<b aria-hidden="true">›</b>'),'entry')).join('')
+  body=['help',...(webStore?['transfer']:[]),'music','history','orders','contact','privacy','terms','version'].map(k=>btn(k,icon(k)+'<span>'+t(k)+'</span>'+(k==='music'?'<b class="switch '+(music?'active':'')+'">'+t(music?'on':'off')+'</b>':'<b aria-hidden="true">›</b>'),'entry')).join('')
+  break
+ case 'transfer':
+  body=webStore.panel()
   break
  case 'shop':
   body=balanceCard()+testTag()+'<h3>'+t('earn')+'</h3>'+
@@ -540,7 +544,203 @@ const $=id=>document.getElementById(id), board=$('board'), hint=$('hint'), lang=
 const review=typeof reviewLevel==='number' && stages[reviewLevel-1]
 const key=review?'find-it.preview':'find-it.puzzle-time.v1'
 let state={},initialError=false,saveProblem='',clockIssue=false
-try{state=JSON.parse(localStorage.getItem(key))||{}}catch{initialError=true}
+let webStore=null
+// Web-only storage. Keep the v1 format, including purchase history, intact.
+webStore = await (async function initWebProgress(){
+ const words=`transfer|이어하기 링크|Resume link|続きから遊ぶリンク|继续游戏链接|繼續遊戲連結|Enlace de progreso|Link de progresso|Lien de reprise|Spiellink|Liên kết chơi tiếp|ลิงก์เล่นต่อ|Tautan lanjutan
+transferInfo|다른 앱이나 기기에서 이어하려면 지금 링크를 복사해 Safari나 Chrome의 일반 탭에서 열어 주세요. 복사한 시점의 레벨과 조각 위치만 담겨요. 보석은 옮겨지지 않아요.|Open the link in a regular Safari or Chrome tab to continue elsewhere. It saves your boards and progress at the time of copying, without gems.|SafariやChromeの通常タブで開いてください。コピーした時点の盤面と進み具合が入ります。宝石は移りません。|在 Safari 或 Chrome 普通标签页打开。链接只保留复制时的进度和拼图位置，不含宝石。|在 Safari 或 Chrome 一般分頁開啟。連結只保留複製時的進度和拼圖位置，不含寶石。|Abre el enlace en una pestaña normal de Safari o Chrome. Guarda el progreso y las piezas al copiarlo, sin gemas.|Abra em uma aba normal do Safari ou Chrome. O link guarda o progresso e as peças no momento da cópia, sem as gemas.|Ouvrez le lien dans un onglet normal de Safari ou Chrome. Il conserve la progression et les pièces au moment de la copie, sans les gemmes.|In einem normalen Tab von Safari oder Chrome öffnen. Der Link enthält den Spielstand beim Kopieren, ohne Edelsteine.|Mở trong thẻ thường của Safari hoặc Chrome. Liên kết lưu tiến độ và vị trí các mảnh khi sao chép, không gồm đá quý.|เปิดในแท็บปกติของ Safari หรือ Chrome ลิงก์เก็บด่านและตำแหน่งชิ้นส่วนตอนคัดลอก ไม่รวมอัญมณี|Buka di tab biasa Safari atau Chrome. Tautan menyimpan progres dan posisi kepingan saat disalin, tanpa permata.
+copyRun|현재 기록 링크 복사|Copy progress link|リンクをコピー|复制进度链接|複製進度連結|Copiar enlace|Copiar link|Copier le lien|Link kopieren|Sao chép liên kết|คัดลอกลิงก์|Salin tautan
+copied|링크를 복사했어요. 주소창에 붙여 넣어 주세요.|Copied. Paste into the address bar.|コピーしました。アドレスバーに貼り付けてください。|已复制。请粘贴到地址栏。|已複製。請貼到網址列。|Enlace copiado. Pégalo en la barra de direcciones.|Link copiado. Cole na barra de endereços.|Lien copié. Collez-le dans la barre d’adresse.|Kopiert. In die Adressleiste einfügen.|Đã sao chép. Dán vào thanh địa chỉ.|คัดลอกแล้ว วางในแถบที่อยู่|Disalin. Tempel di bilah alamat.
+acceptInfo|이 난이도의 퍼즐을 링크에 저장된 상태로 바꿀까요? 완성 기록은 합쳐지고 보석은 그대로예요.|Replace this difficulty’s board with the linked one? Solved puzzles will be combined. Your gems stay the same.|この難易度の盤面を置き換えますか？クリア記録は統合され、宝石は変わりません。|要替换此难度的拼图吗？通关记录会合并，宝石不变。|要取代此難度的拼圖嗎？完成紀錄會合併，寶石不變。|¿Reemplazar el tablero de esta dificultad? Se suman los puzles resueltos y conservas tus gemas.|Substituir o tabuleiro desta dificuldade? Os puzzles resolvidos serão combinados. Suas gemas não mudam.|Remplacer la grille de cette difficulté ? Les puzzles résolus seront regroupés et vos gemmes conservées.|Spielfeld dieser Stufe ersetzen? Gelöste Rätsel werden zusammengeführt. Edelsteine bleiben erhalten.|Thay bàn chơi ở độ khó này? Các câu đã giải sẽ được gộp. Đá quý giữ nguyên.|แทนที่กระดานระดับนี้ไหม? จะรวมปริศนาที่แก้แล้ว อัญมณีคงเดิม|Ganti papan di tingkat ini? Teka-teki selesai digabung. Permata tetap sama.
+badRun|이어하기 링크가 올바르지 않아요. 원래 창에서 다시 복사해 주세요.|Invalid link. Copy it again from the original game.|リンクが無効です。元の画面からコピーし直してください。|链接无效，请重新复制。|連結無效，請重新複製。|Enlace no válido. Vuelve a copiarlo.|Link inválido. Copie de novo.|Lien invalide. Copiez-le à nouveau.|Ungültiger Link. Bitte erneut kopieren.|Liên kết không hợp lệ. Hãy sao chép lại.|ลิงก์ไม่ถูกต้อง โปรดคัดลอกอีกครั้ง|Tautan tidak valid. Salin lagi.`
+ for(const row of words.split('\n')){
+  const [label,...values]=row.split('|')
+  Object.values(dictionary).forEach((d,i)=>d[label]=values[i]||values[1])
+ }
+ iconPaths.transfer='M9 15L15 9M11 6L13 4A5 5 0 0 1 20 11L17 14M13 18L11 20A5 5 0 0 1 4 13L7 10'
+ const restoreKey='resume'
+ let db,backup,importRun,firstWrite=true
+ function usable(raw){
+  try{
+   const v=JSON.parse(raw)
+   return v&&Number.isInteger(v.level)&&!!stages[v.level-1]&&
+    (!v.wallet||validWallet(v.wallet))&&(!v.done||Array.isArray(v.done))&&
+    (!v.rev||Number.isSafeInteger(v.rev)) ? v : null
+  }catch{return null}
+ }
+ const read=()=>localStorage.getItem(key)
+ // IndexedDB is independent of localStorage but still private to this browser and site.
+ // Don't hang startup in browsers where opening a database is blocked.
+ await new Promise(resolve=>{
+  let ended=false
+  const finish=()=>{ended=true;clearTimeout(timer);resolve()}
+  const timer=setTimeout(finish,1200)
+  try{
+   const request=indexedDB.open(key+'.mirror',1)
+   request.onupgradeneeded=()=>request.result.createObjectStore('saves')
+   request.onerror=request.onblocked=finish
+   request.onsuccess=()=>{
+    const connection=request.result
+    if(ended){connection.close();return}
+    connection.onversionchange=()=>connection.close()
+    try{
+     const get=connection.transaction('saves').objectStore('saves').get(restoreKey)
+     get.onerror=finish
+     get.onsuccess=()=>{
+      if(ended){connection.close();return}
+      db=connection;backup=get.result;finish()
+     }
+    }catch{connection.close();finish()}
+   }
+  }catch{finish()}
+ })
+ try{
+  const raw=read(),b=usable(backup)
+  if(b&&!usable(raw)){
+   if(raw)localStorage.setItem(key+'.unreadable',raw)
+   if(read()===raw)localStorage.setItem(key,backup)
+  }
+ }catch{}
+ function mirror(raw,rev){
+  if(!db||raw===backup)return
+  try{
+   const trx=db.transaction('saves','readwrite')
+   const store=trx.objectStore('saves'),get=store.get(restoreKey)
+   get.onsuccess=()=>{
+    if((usable(get.result)?.rev||0)>rev)return
+    store.put(raw,restoreKey)
+    trx.oncomplete=()=>{backup=raw}
+   }
+  }catch{} // A failed backup never rolls back a successful primary save.
+ }
+ function write(payload){
+  if(firstWrite){
+   firstWrite=false
+   const raw=read(),prev=usable(raw)
+   // Opening another tab must not invalidate the one being played.
+   if(prev?.wallet&&prev.runs&&prev.rev===revision&&
+     JSON.stringify({...payload,rev:prev.rev,wallet:{...payload.wallet,last:prev.wallet.last}})===raw){
+    mirror(raw,prev.rev)
+    return prev.rev
+   }
+  }
+  const raw=JSON.stringify(payload)
+  localStorage.setItem(key,raw)
+  if(read()!==raw)throw Error('stale')
+  mirror(raw,payload.rev)
+  return payload.rev
+ }
+ function newer(raw){
+  const other=usable(raw)
+  if(!other||other.rev<revision)return false
+  if(other.rev===revision)return true
+  if(document.hidden)return true
+  if(popup.open||locked)return false
+  location.reload()
+  return true
+ }
+ function reconcile(){
+  try{
+   const raw=read()
+   if(raw&&usable(raw)?.rev>revision&&!newer(raw))notice('stale')
+   else if(!raw&&revision>0&&db)location.reload()
+  }catch{}
+ }
+ // A manual snapshot carries only public stage IDs, board permutations and solved
+ // flags. No wallet, receipts, settings, identifier or credentials are put in links.
+ const prefix='#play1='
+ function encodeRun(){
+  const v=usable(read())
+  if(!v||v.rev!==revision)throw Error('stale')
+  const flags=new Uint8Array(Math.ceil(stages.length/8))
+  for(const id of v.done)flags[(id-1)>>3]|=1<<((id-1)&7)
+  const cursors=tierNames.map(k=>{
+   const r=v.runs[k]
+   return r?[r.level,r.order||null,r.legacy?1:0]:null
+  })
+  const packet=[v.level,cursors,btoa(String.fromCharCode(...flags))]
+  return location.origin+location.pathname+prefix+btoa(JSON.stringify(packet)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
+ }
+ function decodeRun(s){
+  if(!/^[A-Za-z0-9_-]{1,16000}$/.test(s))throw Error()
+  const [active,list,bits]=JSON.parse(atob(s.replaceAll('-','+').replaceAll('_','/')))
+  if(!Number.isInteger(active)||!stages[active-1]||!Array.isArray(list)||list.length!==3||typeof bits!=='string')throw Error()
+  const flags=atob(bits),completed=stages.filter((stage,i)=>flags.charCodeAt(i>>3)&(1<<(i&7))).map(stage=>stage.level)
+  if(!flags.length||flags.length>Math.ceil(stages.length/8))throw Error()
+  const cursors={}
+  list.forEach((row,i)=>{
+   if(row===null)return
+   if(!Array.isArray(row))throw Error()
+   const [id,arr,old]=row,stage=stages[id-1]
+   if(!Number.isInteger(id)||!stage||stage.tier!==tierNames[i]||![0,1].includes(old))throw Error()
+   const layout=old?stage.legacy:stage
+   if(arr!==null&&(!validOrder(arr,layout.grid**2)||!arr.some((x,j)=>layout.classes[x]!==layout.classes[j])))throw Error()
+   cursors[stage.tier]={level:id,order:arr,legacy:!!old}
+  })
+  if(cursors[stages[active-1].tier]?.level!==active)throw Error()
+  return {active,cursors,completed}
+ }
+ function panel(){
+  if(importRun){
+   const stage=stages[importRun.active-1]
+   return '<h3>'+t(stage.tier)+' · '+t('level')+' '+stage.index+'</h3><p>'+t('acceptInfo')+'</p>'+
+    btn('acceptRun',t('resume'))+btn('exit',t('cancel'),'secondary')
+  }
+  return '<p>'+t('saveInfo')+'</p><p>'+t('transferInfo')+'</p>'+btn('copyRun',t('copyRun'))+
+   '<p role="status" id="transferStatus"></p>'
+ }
+ async function copy(){
+  const feedback=$('transferStatus')
+  let link
+  try{link=encodeRun()}catch{return notice('stale')}
+  try{
+   await navigator.clipboard.writeText(link)
+   feedback.textContent=t('copied')
+  }catch{
+   const field=document.createElement('textarea')
+   field.readOnly=true;field.value=link;field.setAttribute('aria-label',t('copyRun'))
+   field.style.cssText='user-select:text;-webkit-user-select:text;width:100%;font:16px monospace'
+   feedback.replaceChildren(field);field.focus();field.select()
+  }
+ }
+ function apply(){
+  if(!importRun||screenName!=='transfer'||lockedNotice)return
+  const v=usable(read())
+  if(!v||v.rev!==revision)return notice('stale')
+  // Only the selected difficulty is replaced. Other existing boards stay intact.
+  const tier=stages[importRun.active-1].tier
+  const merged={...importRun.cursors,...v.runs,[tier]:importRun.cursors[tier]}
+  const target=merged[tier]
+  if(v.runs[tier]?.paid&&v.runs[tier].level===target.level&&v.runs[tier].order?.join()===target.order?.join())target.paid=v.runs[tier].paid
+  try{
+   localStorage.setItem(key+'.beforeTransfer',JSON.stringify(v))
+   write({...v,runs:merged,level:target.level,order:target.order,paid:target.paid||null,
+    done:[...new Set([...v.done,...importRun.completed])],rev:revision+1})
+   location.reload()
+  }catch{notice('savedError')}
+ }
+ function offer(){
+  if(!location.hash.startsWith(prefix))return
+  const data=location.hash.slice(prefix.length)
+  history.replaceState(null,'',location.pathname+location.search)
+  if(lockedNotice||locked)return
+  try{
+   importRun=decodeRun(data)
+   if(popup.open){orderRequest=null;stack=[]}
+   show('transfer')
+   popup.addEventListener('close',()=>{importRun=null},{once:true})
+  }catch{importRun=null;notice('badRun')}
+ }
+ function ready(){
+  addEventListener('pageshow',e=>{if(e.persisted)reconcile()})
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconcile()})
+  addEventListener('hashchange',offer)
+  offer()
+ }
+ return {read,write,newer,ready,panel,copy,apply}
+})()
+
+try{state=JSON.parse(webStore?webStore.read():localStorage.getItem(key))||{}}catch{initialError=true}
 if(review){state={level:reviewLevel};initialError=false}
 if(state.wallet&&!validWallet(state.wallet))initialError=true
 const gameZone=savedZone(state.wallet?.zone)
@@ -800,7 +1000,12 @@ function nextMidnight(){
  setTimeout(()=>{refreshDay();nextMidnight()},Math.max(100,d-now()))
 }
 nextMidnight()
-window.addEventListener('storage',e=>{if(!review&&e.key===key&&e.newValue!==e.oldValue)notice('stale')})
+window.addEventListener('storage',e=>{
+ if(review||e.key!==key||e.newValue===e.oldValue)return
+ if(webStore&&e.newValue&&webStore.newer(e.newValue))return
+ notice('stale')
+})
+if(webStore)webStore.ready()
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDay();syncMusic()})
 document.addEventListener('pointerdown',()=>{if(music)syncMusic()},{passive:true})
 
@@ -815,6 +1020,8 @@ sheet.onclick=async e=>{
  const button=e.target.closest('button[data-do]')
  if(!button||!sheet.contains(button)||button.disabled)return
  const [action,value]=button.dataset.do.split(':')
+ if(webStore&&action==='copyRun')return webStore.copy()
+ if(webStore&&action==='acceptRun')return webStore.apply()
  if(action==='tier')return chooseTier(value)
  if(action==='exit')return closePopup()
  if(action==='back')return goBack()
