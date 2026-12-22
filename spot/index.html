@@ -227,7 +227,7 @@ footer #prev,footer #next,footer #hint{width:100%;min-width:0;height:45px;gap:4p
 #trail .pin:disabled::after{display:none}
 #trail .turnKey{animation:mapUnlock .45s .9s forwards}
 @keyframes mapUnlock{to{opacity:0}}
-.mapGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;overflow-y:auto;overscroll-behavior:contain;max-height:min(58dvh,430px);min-height:0;flex:0 1 auto;padding:3px 1px 6px;scrollbar-width:none}
+.mapGrid{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;overflow-y:auto;overscroll-behavior:contain;max-height:min(58dvh,430px);min-height:0;flex:0 1 auto;padding:3px 1px 6px;scrollbar-width:none}
 .mapGrid::-webkit-scrollbar{display:none}
 .sheet .mapGrid button.mini,#trail .mini{display:block;position:relative;aspect-ratio:1;width:100%;height:auto;min-height:0;padding:0;border-radius:17%;overflow:hidden;box-shadow:0 2px 0 #111;background:#414540;opacity:1;border:0;isolation:isolate}
 .mini .miniScene{width:100%;height:100%;display:block;text-shadow:none}
@@ -245,7 +245,13 @@ footer #prev,footer #next,footer #hint{width:100%;min-width:0;height:45px;gap:4p
 @keyframes colourIn{from{filter:grayscale(1) brightness(.65)}to{filter:none}}
 @keyframes liftKey{0%{transform:rotate(-8deg)}40%{transform:translateY(-10%) rotate(9deg)}100%{transform:translateY(-50%);opacity:0}}
 #trail .revisit{position:absolute;transform:translate(-50%,-50%);width:15%;height:13%;min-height:0;border:0;padding:0;box-shadow:none;background:transparent;cursor:pointer}
-@media(max-width:355px){.mapGrid{gap:4px}}
+
+.sheet .mapGrid button.mini{flex:0 0 calc(25% - 4.5px);width:calc(25% - 4.5px);aspect-ratio:auto}
+.mapGrid .mini::before{content:"";display:block;padding-top:100%}
+.mapGrid .mini .miniScene{position:absolute;inset:0}
+.sheet .groups{flex:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.sheet .groups button{padding-inline:1px;overflow-wrap:normal;word-break:keep-all;line-height:1.25;font-size:clamp(10px,2.8vw,12px);letter-spacing:-.2px}
+@media(max-width:355px){.mapGrid{gap:4px}.sheet .mapGrid button.mini{flex-basis:calc(25% - 3px);width:calc(25% - 3px)}}
 @media(prefers-reduced-motion:reduce){#trail .mapReveal .miniLock{display:none}}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="diamond" viewBox="0 0 40 34"><path fill="#ff7bc5" stroke="#702450" stroke-width="2" stroke-linejoin="round" d="M8 2H32L39 13L20 32L1 13Z"/><path fill="#f54b9b" d="M2 13H38L20 31Z"/><path fill="#cc216f" d="M28 13H38L20 31Z"/><path fill="#ff97db" d="M12 13H28L20 31Z"/><path fill="#ffd3f0" d="M9 3H17L12 13H2Z"/><path fill="#fa50ad" d="M17 3H23L28 13H12Z"/><path fill="#ffb7ea" d="M23 3H31L28 13Z"/><path stroke="#fff" stroke-width="1.6" opacity=".8" d="M3 13H36M13 4L9 9"/></symbol></defs></svg>
